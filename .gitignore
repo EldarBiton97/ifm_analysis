@@ -1,0 +1,29 @@
+# Python & Numba caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.nb[ci]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments & packaging
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# IDE & editor files
+.idea/
+.vscode/
+*.swp
+*~
+
+# Local development checkpoints & coverage
+.checkpoints/
+.coverage
+htmlcov/
+
+# OS metadata
+.DS_Store

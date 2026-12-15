@@ -1,0 +1,70 @@
+Call to org.freedesktop.portal.Settings.ReadAll failed QDBusError("org.freedesktop.DBus.Error.Disconnected", "Not connected to D-Bus server")
+test_metadata_rounding (tests.test_camera_gui.CameraTests.test_metadata_rounding) ... ok
+test_real_drag (tests.test_camera_gui.CameraTests.test_real_drag) ... This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+ok
+test_original (tests.test_original_checks.OriginalChecks.test_original) ... ok
+test_all_port_subsets (tests.test_outputs.Outputs.test_all_port_subsets) ... ok
+test_camera (tests.test_outputs.Outputs.test_camera) ... ok
+test_cancel_export_keeps_previous_files (tests.test_outputs.Outputs.test_cancel_export_keeps_previous_files) ... ok
+test_export (tests.test_outputs.Outputs.test_export) ... ok
+test_frozen_snapshot (tests.test_outputs.Outputs.test_frozen_snapshot) ... ok
+test_layout (tests.test_outputs.Outputs.test_layout) ... ok
+test_legacy_shading (tests.test_outputs.Outputs.test_legacy_shading) ... ok
+test_settings (tests.test_panel.PanelTests.test_settings) ... This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+ok
+test_boundaries (tests.test_reader.ReaderTests.test_boundaries) ... ok
+test_cuts (tests.test_reader.ReaderTests.test_cuts) ... ok
+test_invalid_metadata (tests.test_reader.ReaderTests.test_invalid_metadata) ... ok
+test_invalid_values (tests.test_reader.ReaderTests.test_invalid_values) ... ok
+test_quality (tests.test_reader.ReaderTests.test_quality) ... ok
+test_roi_validation_and_json (tests.test_reader.ReaderTests.test_roi_validation_and_json) ... ok
+test_unsampled_reversal_across_chunks (tests.test_reader.ReaderTests.test_unsampled_reversal_across_chunks) ... ok
+test_aperture (tests.test_science.SelectionTests.test_aperture) ... ok
+test_cache_limits_and_modified_source (tests.test_science.SelectionTests.test_cache_limits_and_modified_source) ... ok
+test_join (tests.test_science.SelectionTests.test_join) ... ok
+test_known_pixels (tests.test_science.SelectionTests.test_known_pixels) ... ok
+test_reference (tests.test_science.SelectionTests.test_reference) ... ok
+test_bounds (tests.test_science.StatisticsTests.test_bounds) ... ok
+test_covariance_analytic (tests.test_science.StatisticsTests.test_covariance_analytic) ... ok
+test_edges_and_runs (tests.test_science.StatisticsTests.test_edges_and_runs) ... ok
+test_forward_thinning_nonpoisson (tests.test_science.StatisticsTests.test_forward_thinning_nonpoisson) ... ok
+test_invalid_counts (tests.test_science.StatisticsTests.test_invalid_counts) ... ok
+test_models (tests.test_science.StatisticsTests.test_models) ... ok
+test_offsets_are_not_replicates (tests.test_science.StatisticsTests.test_offsets_are_not_replicates) ... ok
+test_shell (tests.test_shell.ShellTests.test_shell) ... This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+ok
+test_release_copy (tests.test_standalone.Standalone.test_release_copy) ... ok
+test_cancel_histogram_and_retry (tests.test_studio.StudioTests.test_cancel_histogram_and_retry) ... This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+ok
+test_disk_change_during_work (tests.test_studio.StudioTests.test_disk_change_during_work) ... This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+ok
+test_full_workflow (tests.test_studio.StudioTests.test_full_workflow) ... This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+ok
+test_modified_file (tests.test_studio.StudioTests.test_modified_file) ... This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+ok
+test_preset_and_navigation (tests.test_studio.StudioTests.test_preset_and_navigation) ... This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+ok
+test_jobs (tests.test_worker.WorkerTests.test_jobs) ... ok
+
+----------------------------------------------------------------------
+Ran 38 tests in 7.182s
+
+OK
+PASS: HDF5 loading, cuts, ROI counts, sparse bins, loss unfolding, caches, subplot omission, legend controls, and subplot sizing.
+PASS: IFM counts, exposure scaling, third-blade transmission, signed edge cases, Poisson uncertainty and exports.

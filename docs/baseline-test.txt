@@ -1,0 +1,4 @@
+/home/eldar/.config/matplotlib is not a writable directory
+Matplotlib created a temporary cache directory at /tmp/matplotlib-ng6daf4z because there was an issue with the default path (/home/eldar/.config/matplotlib); it is highly recommended to set the MPLCONFIGDIR environment variable to a writable directory, in particular to speed up the import of Matplotlib and to better support multiprocessing.
+PASS: HDF5 loading, cuts, ROI counts, sparse bins, loss unfolding, caches, subplot omission, legend controls, and subplot sizing.
+PASS: IFM counts, exposure scaling, third-blade transmission, signed edge cases, Poisson uncertainty and exports.

@@ -128,7 +128,9 @@ class Number(QAbstractSpinBox):
             return None
         return v if math.isfinite(v) else None
 
-    def _effective_step(self, current):
+    def _effective_step(self, current, direction=1):
+        if callable(self._step):
+            return self._step(current, direction)
         if self._step is not None:
             return self._step
         if self.integer:
@@ -170,6 +172,7 @@ class Number(QAbstractSpinBox):
     def stepBy(self, steps):
         if steps == 0:
             return
+        direction = 1 if steps > 0 else -1
         raw = self.lineEdit().text().strip()
         step_size = None
         if not raw:
@@ -182,7 +185,7 @@ class Number(QAbstractSpinBox):
                     base = seeded
             base = max(self.low, min(self.high, float(base)))
             if step_size is None:
-                step_size = self._effective_step(base)
+                step_size = self._effective_step(base, direction)
             current_dec = Decimal(str(base))
         else:
             try:
@@ -193,7 +196,7 @@ class Number(QAbstractSpinBox):
             except (InvalidOperation, ValueError):
                 current_f = max(self.low, min(self.high, 0.0))
                 current_dec = Decimal(str(current_f))
-            step_size = self._effective_step(current_f)
+            step_size = self._effective_step(current_f, direction)
 
         step_dec = Decimal(str(step_size))
         new_dec = current_dec + step_dec * steps

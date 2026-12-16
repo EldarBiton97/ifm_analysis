@@ -11,13 +11,13 @@ from .common import _apply_legend, _figure_grid, _wrapped_figure_text, apply_axe
 def _zoom_inset_rect(position, box_size_pct):
     bh = max(0.15, min(0.85, float(box_size_pct) / 100.0))
     bw = bh / 2.0
-    by0 = min(0.11, max(0.04, 0.96 - bh))
+    by0 = min(0.07, max(0.04, 0.96 - bh))
     if position == "Bottom left":
-        bx0 = min(0.09, max(0.04, 0.96 - bw))
+        bx0 = min(0.05, max(0.03, 0.96 - bw))
     elif position == "Bottom right":
-        bx0 = max(0.09, 0.95 - bw)
+        bx0 = max(0.05, 0.95 - bw)
     else:
-        bx0 = max(0.09, min(0.95 - bw, 0.515 - bw / 2.0))
+        bx0 = max(0.05, min(0.95 - bw, 0.515 - bw / 2.0))
     return bx0, by0, bw, bh
 
 
@@ -32,6 +32,117 @@ def camera_subplot_title(style, index, cuts=None):
     if style.get("show_energy_range", True):
         details.append(f"{cuts.energy_min:g}\u2013{cuts.energy_max:g} keV")
     return label + (": " + "; ".join(details) if details else "")
+
+
+def _parse_clim(style):
+    raw = style.get("clim", [None, None])
+    if not isinstance(raw, (list, tuple)) or len(raw) != 2:
+        return None, None
+    cmin, cmax = raw
+    cmin = None if cmin is None else float(cmin)
+    cmax = None if cmax is None else float(cmax)
+    if cmin is not None and cmax is not None and cmin >= cmax:
+        return None, None
+    return cmin, cmax
+
+
+def _camera_scale(image, style, log=True):
+    use_log1p = bool(style.get("log1p_scale", False))
+    cmin, cmax = _parse_clim(style)
+    if use_log1p:
+        shown = np.log10(np.clip(image, 0, None) + 1.0)
+        auto_vmin = 0.0
+        auto_vmax = max(1.0, float(shown.max())) if shown.size else 1.0
+        vmin = auto_vmin if cmin is None else cmin
+        vmax = auto_vmax if cmax is None else cmax
+        if vmax <= vmin:
+            if cmax is None:
+                vmax = vmin + 1.0
+            elif cmin is None:
+                vmin = min(auto_vmin, vmax - 1.0)
+            else:
+                vmax = vmin + 1e-6
+        return shown, Normalize(vmin=vmin, vmax=vmax)
+    if log:
+        shown = np.ma.masked_less(image, 1)
+        auto_vmin = 1.0
+        auto_vmax = float(max(2, int(image.max()))) if image.size else 2.0
+        vmax = cmax if (cmax is not None and cmax > 0) else auto_vmax
+        if cmin is not None and cmin > 0:
+            vmin = cmin
+        elif cmin is not None:
+            vmin = 1.0 if vmax > 1.0 else max(1e-6, vmax / 10.0)
+        else:
+            vmin = auto_vmin
+        if vmax <= vmin:
+            if cmax is None:
+                vmax = max(vmin * 2.0, vmin + 1.0)
+            elif cmin is None:
+                vmin = min(auto_vmin, vmax / 2.0)
+                if vmin <= 0:
+                    vmin = vmax / 10.0
+            else:
+                vmax = vmin * 2.0
+        return shown, LogNorm(vmin=vmin, vmax=vmax)
+    shown = image
+    data_min = float(image.min()) if image.size else 0.0
+    data_max = float(image.max()) if image.size else 0.0
+    auto_vmin = min(0.0, data_min)
+    auto_vmax = data_max if data_max > auto_vmin else auto_vmin + 1.0
+    vmin = auto_vmin if cmin is None else cmin
+    vmax = auto_vmax if cmax is None else cmax
+    if vmax <= vmin:
+        if cmax is None:
+            vmax = vmin + 1.0
+        elif cmin is None:
+            vmin = 0.0 if vmax > 0.0 else vmax - 1.0
+        else:
+            vmax = vmin + 1e-6
+    return shown, Normalize(vmin=vmin, vmax=vmax)
+
+
+def camera_data_range(images, style, log=True):
+    """Return the automatic (vmin, vmax) display range across loaded camera images."""
+    use_log1p = bool(style.get("log1p_scale", False))
+    if not images:
+        if use_log1p:
+            return 0.0, 8.0
+        return (1.0 if log else 0.0), 1000.0
+    max_val = 0.0
+    for _, (image, _) in images.values():
+        if not image.size:
+            continue
+        if use_log1p:
+            val = float(np.log10(np.clip(image, 0, None) + 1.0).max())
+        else:
+            val = float(image.max())
+        if val > max_val:
+            max_val = val
+    if use_log1p:
+        return 0.0, max(1.0, max_val)
+    if log:
+        return 1.0, max(2.0, max_val)
+    return 0.0, max(1.0, max_val)
+
+
+def update_camera_clim(camera_axes, style, log=True):
+    """Update color normalization live on existing camera images, colorbars, and zoom insets."""
+    updated = False
+    for axis in camera_axes.values():
+        artist = getattr(axis, "_ifm_image_artist", None)
+        raw = getattr(axis, "_ifm_raw_image", None)
+        render_info = getattr(axis, "_ifm_camera_render", None)
+        if artist is None or raw is None or render_info is None:
+            continue
+        shown, norm = _camera_scale(raw, style, log=log)
+        _, cmap, _ = render_info
+        artist.set_norm(norm)
+        axis._ifm_camera_render = (shown, cmap, norm)
+        zax = getattr(axis, "_ifm_zoom_axis", None)
+        if zax is not None and zax.images:
+            zax.images[0].set_norm(norm)
+        updated = True
+    return updated
 
 
 def draw_camera(figure, images, style, log=True, synthetic=False):
@@ -63,6 +174,9 @@ def draw_camera(figure, images, style, log=True, synthetic=False):
         axis._ifm_zoom_axis = None
         axis._ifm_zoom_artists = []
         axis._ifm_camera_render = None
+        axis._ifm_image_artist = None
+        axis._ifm_raw_image = None
+        axis._ifm_colorbar = None
         if key not in images:
             axis.text(
                 0.5,
@@ -77,16 +191,7 @@ def draw_camera(figure, images, style, log=True, synthetic=False):
             axis.set_ylim(-0.5, HEIGHT - 0.5)
             continue
         cuts, (image, count) = images[key]
-        if use_log1p:
-            shown = np.log10(np.clip(image, 0, None) + 1.0)
-            vmax = max(1.0, float(shown.max())) if shown.size else 1.0
-            norm = Normalize(vmin=0.0, vmax=vmax)
-        elif log:
-            shown = np.ma.masked_less(image, 1)
-            norm = LogNorm(vmin=1, vmax=max(2, int(image.max())))
-        else:
-            shown = image
-            norm = None
+        shown, norm = _camera_scale(image, style, log=log)
         artist = axis.imshow(
             shown,
             origin="lower",
@@ -96,9 +201,12 @@ def draw_camera(figure, images, style, log=True, synthetic=False):
             interpolation="nearest",
             aspect=aspect_mode,
         )
+        axis._ifm_image_artist = artist
+        axis._ifm_raw_image = image
         axis._ifm_camera_render = (shown, cmap, norm)
         cax = axis.inset_axes([1.015, 0.0, 0.022, 1.0])
         colorbar = figure.colorbar(artist, cax=cax)
+        axis._ifm_colorbar = colorbar
         cbar_label = style["colorbar_label"]
         if use_log1p and cbar_label == "Photon counts":
             cbar_label = r"$\log_{10}(\mathrm{counts} + 1)$"
@@ -228,12 +336,8 @@ def draw_overlays(camera_axes, rois, selected, style):
                     sp.set_path_effects(
                         [pe.withStroke(linewidth=2.4, foreground=outline, alpha=0.8), pe.Normal()]
                     )
-                tick_sz = max(6.5, float(style.get("xtick_size", style["tick_size"])) - 1.5)
-                zax.tick_params(colors=color, labelsize=tick_sz, length=3, pad=2)
-                for lbl in zax.get_xticklabels() + zax.get_yticklabels():
-                    lbl.set_path_effects(
-                        [pe.withStroke(linewidth=1.8, foreground=outline, alpha=0.9), pe.Normal()]
-                    )
+                zax.set_xticks([])
+                zax.set_yticks([])
 
                 zbox = Rectangle(
                     (zx0, zy0),

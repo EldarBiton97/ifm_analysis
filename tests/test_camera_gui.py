@@ -297,6 +297,8 @@ class CameraTests(TestCase):
                 self.assertAlmostEqual(x1 - x0, 30.0)
                 self.assertAlmostEqual(y1 - y0, 30.0)
                 self.assertEqual(zax.get_title(), "")
+                self.assertEqual(len(zax.get_xticks()), 0)
+                self.assertEqual(len(zax.get_yticks()), 0)
                 self.assertTrue(any(isinstance(a, ConnectionPatch) for a in ax._ifm_zoom_artists))
 
             # Changing zoom port, crop size, and box size updates live without re-reading HDF5
@@ -351,3 +353,139 @@ class CameraTests(TestCase):
             ):
                 with self.assertRaises(ValueError):
                     preset_from_dict("camera", {**base, **bad_patch})
+
+    def test_camera_color_scale_contrast_controls(self):
+        from matplotlib.colors import LogNorm, Normalize
+        from plotting.presets import preset_from_dict
+        from plotting.styles import default_figure_style
+
+        w = MainWindow([CameraTab])
+        self.addCleanup(w.close)
+        with tempfile.TemporaryDirectory() as folder:
+            paths, _ = write_demo_files(folder)
+            w.load(paths)
+            wait_for(w.runner)
+            tab = w.tabs["camera"]
+            reads_before = w.engine.read_passes
+
+            # Default: auto color limits
+            self.assertEqual(tab.panel.style["clim"], [None, None])
+            self.assertEqual(tab.cmin.text(), "")
+            self.assertEqual(tab.cmax.text(), "")
+            self.assertEqual(tab.cmin_slider.value(), 0)
+            self.assertEqual(tab.cmax_slider.value(), 1000)
+
+            # Switch to linear scale and play with contrast via boxes, arrows, and sliders
+            tab.log1p.setChecked(False)
+            self.assertFalse(tab.log.isChecked())
+            self.assertFalse(tab.log1p.isChecked())
+
+            # Set explicit linear min/max inside the data range -> updates main images, colorbars, and zoom insets live
+            _, data_max = tab._clim_bounds()
+            cmin_val = max(1, int(data_max * 0.1))
+            cmax_val = max(cmin_val + 2, int(data_max * 0.6))
+            tab.cmin.setText(str(cmin_val))
+            tab.cmax.setText(str(cmax_val))
+            self.assertEqual(w.engine.read_passes, reads_before)
+            self.assertEqual(tab.panel.style["clim"], [float(cmin_val), float(cmax_val)])
+            for key in ("out", "in"):
+                ax = tab.axes[key]
+                norm = ax.images[0].norm
+                self.assertIsInstance(norm, Normalize)
+                self.assertNotIsInstance(norm, LogNorm)
+                self.assertEqual(norm.vmin, float(cmin_val))
+                self.assertEqual(norm.vmax, float(cmax_val))
+                zax = ax._ifm_zoom_axis
+                self.assertIsNotNone(zax)
+                self.assertEqual(zax.images[0].norm.vmin, float(cmin_val))
+                self.assertEqual(zax.images[0].norm.vmax, float(cmax_val))
+            self.assertGreater(tab.cmin_slider.value(), 0)
+            self.assertLess(tab.cmax_slider.value(), 1000)
+
+            # Arrow stepping works cleanly without re-reading HDF5
+            before_step = tab.panel.style["clim"][1]
+            tab.cmax.stepBy(3)
+            self.assertGreater(tab.panel.style["clim"][1], before_step)
+            self.assertEqual(tab.axes["out"].images[0].norm.vmax, tab.panel.style["clim"][1])
+            self.assertEqual(w.engine.read_passes, reads_before)
+
+            # Dragging sliders updates boxes and plot contrast live
+            tab.cmax_slider.setValue(400)
+            self.assertLess(tab.panel.style["clim"][1], data_max)
+            self.assertEqual(tab.axes["out"].images[0].norm.vmax, tab.panel.style["clim"][1])
+            tab.cmin_slider.setValue(100)
+            self.assertGreater(tab.panel.style["clim"][0], 0.0)
+            self.assertEqual(tab.axes["out"].images[0].norm.vmin, tab.panel.style["clim"][0])
+
+            # High-dynamic-range linear image (like real detector data up to ~1e8):
+            # slider maps log1p-spaced so mid-slider hits ~1e4 instead of 5e7
+            import numpy as np
+
+            hdr = np.zeros((256, 512), dtype=float)
+            hdr[210, 55] = 8e7
+            hdr[209, 115] = 5e3
+            saved_images = tab.images
+            tab.images = {"out": (saved_images["out"][0], (hdr, int(hdr.sum())))}
+            mid_val = tab._slider_to_value(500)
+            self.assertGreater(mid_val, 1000.0)
+            self.assertLess(mid_val, 50000.0)
+            self.assertAlmostEqual(tab._value_to_slider(mid_val), 500, delta=2)
+            self.assertEqual(tab._slider_to_value(0), 0.0)
+            self.assertEqual(tab._slider_to_value(1000), 8e7)
+            tab.images = saved_images
+
+            # Logarithmic count scale preserves raw-count clim and clamps vmin <= 0 safely
+            tab.cmin.setText("0")
+            tab.cmax.setText("15")
+            tab.log.setChecked(True)
+            self.assertEqual(tab.panel.style["clim"], [0.0, 15.0])
+            log_norm = tab.axes["out"].images[0].norm
+            self.assertIsInstance(log_norm, LogNorm)
+            self.assertEqual(log_norm.vmin, 1.0)
+            self.assertEqual(log_norm.vmax, 15.0)
+
+            # Switching to log1p resets clim to Auto (different colorbar units)
+            tab.log1p.setChecked(True)
+            self.assertEqual(tab.panel.style["clim"], [None, None])
+            self.assertEqual(tab.cmin.text(), "")
+            self.assertEqual(tab.cmax.text(), "")
+
+            # Live bi-directional sync with FigureSettings (including Revert & Auto button)
+            dlg = tab.panel.settings()
+            self.assertEqual(len(dlg.clim_fields), 2)
+            dlg.clim_fields[0].setText("0.2")
+            dlg.clim_fields[1].setText("1.5")
+            self.assertEqual(tab.panel.style["clim"], [0.2, 1.5])
+            self.assertEqual(tab.cmin.text(), "0.2")
+            self.assertEqual(tab.cmax.text(), "1.5")
+            self.assertEqual(tab.axes["out"].images[0].norm.vmin, 0.2)
+            self.assertEqual(tab.axes["out"].images[0].norm.vmax, 1.5)
+
+            # Invalid min >= max in FigureSettings shows warning and keeps last valid plot state
+            dlg.clim_fields[0].setText("2.0")
+            self.assertIn("minimum", dlg.feedback.text().lower())
+            self.assertEqual(tab.panel.style["clim"], [0.2, 1.5])
+
+            # Auto button resets both CameraTab and open FigureSettings live
+            tab.clim_auto.click()
+            self.assertEqual(tab.panel.style["clim"], [None, None])
+            self.assertEqual(tab.cmin.text(), "")
+            self.assertEqual(tab.cmax.text(), "")
+            self.assertEqual(dlg.clim_fields[0].text(), "")
+            self.assertEqual(dlg.clim_fields[1].text(), "")
+            self.assertEqual(tab.cmin_slider.value(), 0)
+            self.assertEqual(tab.cmax_slider.value(), 1000)
+            dlg.close()
+
+            # Preset validation and legacy fallback
+            base = default_figure_style("camera")
+            base.update(width_inches=11.0, height_inches=7.0, fit_to_window=True)
+            restored, _, _ = preset_from_dict("camera", {**base, "clim": [5, 500]})
+            self.assertEqual(restored["clim"], [5.0, 500.0])
+            legacy = dict(base)
+            legacy.pop("clim")
+            restored_legacy, _, _ = preset_from_dict("camera", legacy)
+            self.assertEqual(restored_legacy["clim"], [None, None])
+            for bad_clim in ([10, 10], [20, 10], ["a", 10], [True, 10], [0]):
+                with self.assertRaises(ValueError):
+                    preset_from_dict("camera", {**base, "clim": bad_clim})

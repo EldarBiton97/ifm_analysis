@@ -131,6 +131,7 @@ class FigureSettings(QDialog):
                 w.deleteLater()
             self.candidate = deepcopy(s)
             self.inputs = {}
+            self.clim_fields = []
             kind = s["kind"]
             form = self.page("Labels && fonts")
             vis_row = QHBoxLayout()
@@ -216,6 +217,33 @@ class FigureSettings(QDialog):
                 self.inputs["cmap"] = combo(cmap_choices, current_cmap)
                 self.inputs["cmap"].currentIndexChanged.connect(self._on_live_change)
                 form.addRow("Colormap", self.inputs["cmap"])
+                clim = s.get("clim", [None, None])
+                for idx, (label, v) in enumerate(zip(("Color min", "Color max"), clim)):
+                    text = ""
+                    if v is not None:
+                        fv = float(v)
+                        text = (
+                            "0"
+                            if fv == 0.0
+                            else (
+                                str(int(round(fv)))
+                                if abs(fv) >= 1.0 and fv == round(fv) and abs(fv) < 1e12
+                                else format(fv, ".12g")
+                            )
+                        )
+                    edit = Number(
+                        label,
+                        text,
+                        0.0,
+                        1e15,
+                        changed=self._on_live_change,
+                        step=lambda cur, d=1: self._clim_step(cur, d),
+                        allow_blank=True,
+                        seed=lambda i=idx: self._clim_seed(i),
+                    )
+                    edit.lineEdit().setPlaceholderText("Auto")
+                    form.addRow(label, edit)
+                    self.clim_fields.append(edit)
                 roi_col = ColorField(s.get("roi_color", "#FFFFFF"))
                 roi_col.edit.textChanged.connect(self._on_live_change)
                 self.inputs["roi_color"] = roi_col
@@ -319,6 +347,38 @@ class FigureSettings(QDialog):
         finally:
             self._building = False
         self._on_live_change()
+
+    def _clim_step(self, current, direction=1):
+        log1p = bool(
+            self.inputs["log1p_scale"].isChecked()
+            if "log1p_scale" in self.inputs
+            else self.candidate.get("log1p_scale", False)
+        )
+        if current is None or current == 0:
+            return 0.1 if log1p else 1.0
+        mag = abs(float(current))
+        if direction < 0:
+            mag *= 0.999999
+        if mag <= 0:
+            return 0.1 if log1p else 1.0
+        exp = math.floor(math.log10(mag))
+        return float(10 ** max(-1 if log1p else 0, exp - 1))
+
+    def _clim_seed(self, idx):
+        axes = [
+            a
+            for a in self.panel.figure.axes
+            if getattr(a, "_ifm_image_artist", None) is not None
+        ]
+        if not axes:
+            return (0.0 if idx == 0 else 1000.0), None
+        norms = [a._ifm_image_artist.norm for a in axes]
+        lo_vals = [float(n.vmin) for n in norms if n.vmin is not None]
+        hi_vals = [float(n.vmax) for n in norms if n.vmax is not None]
+        lo = min(lo_vals) if lo_vals else 0.0
+        hi = max(hi_vals) if hi_vals else 1000.0
+        val = lo if idx == 0 else hi
+        return (val if math.isfinite(val) else 0.0), None
 
     def _axis_limit_seed(self, dim, idx):
         axes = [a for a in self.panel.figure.axes if a.get_label() != "<colorbar>"]
@@ -464,6 +524,13 @@ class FigureSettings(QDialog):
             ) or (None not in bounds and bounds[0] >= bounds[1]):
                 raise ValueError(f"Check {dim} limits and scale.")
             s[dim + "lim"] = bounds
+        if getattr(self, "clim_fields", None):
+            cbounds = [w.value() for w in self.clim_fields]
+            if any(x is not None and not math.isfinite(x) for x in cbounds) or (
+                None not in cbounds and cbounds[0] >= cbounds[1]
+            ):
+                raise ValueError("Color scale minimum must be less than maximum.")
+            s["clim"] = [None if x is None else float(x) for x in cbounds]
         if self.fit.isChecked():
             size = self.panel.initial_size
         elif self.by_cell.isChecked():

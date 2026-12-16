@@ -1,15 +1,40 @@
 """Camera images and shared or independent six-aperture editor."""
 
 import math
-from PyQt6.QtCore import QSignalBlocker
-from PyQt6.QtWidgets import QGridLayout, QLabel, QHBoxLayout, QFileDialog
+from PyQt6.QtCore import Qt, QSignalBlocker
+from PyQt6.QtWidgets import QGridLayout, QLabel, QHBoxLayout, QFileDialog, QSlider
 from matplotlib.widgets import RectangleSelector
 from core.models import WIDTH, HEIGHT, validate_rois
 from data_io.roi_io import save_rois, load_rois
-from plotting.camera import draw_camera, draw_overlays
+from plotting.camera import camera_data_range, draw_camera, draw_overlays, update_camera_clim
 from plotting.styles import CAMERA_COLORMAPS
 from ui.widgets import button, combo, check, note, Number, Report, save_path
 from .base import Tab
+
+CLIM_SLIDER_STEPS = 1000
+
+
+def _format_clim(value):
+    if value is None:
+        return ""
+    val = float(value)
+    if val == 0.0:
+        return "0"
+    if abs(val) >= 1.0 and val == round(val) and abs(val) < 1e12:
+        return str(int(round(val)))
+    return format(val, ".12g")
+
+
+def _clim_step(current, direction=1, log1p=False):
+    if current is None or current == 0:
+        return 0.1 if log1p else 1.0
+    mag = abs(float(current))
+    if direction < 0:
+        mag *= 0.999999
+    if mag <= 0:
+        return 0.1 if log1p else 1.0
+    exp = math.floor(math.log10(mag))
+    return float(10 ** max(-1 if log1p else 0, exp - 1))
 
 
 def rectangle(press, release, fixed=None):
@@ -122,6 +147,56 @@ class CameraTab(Tab):
         self.cmap.currentTextChanged.connect(self.set_cmap)
         cmap_row.addWidget(self.cmap, 1)
         c.addLayout(cmap_row)
+        clim = self.panel.style.get("clim", [None, None])
+        clim_row = QHBoxLayout()
+        clim_row.addWidget(QLabel("Color"))
+        self.cmin = Number(
+            "Color min",
+            _format_clim(clim[0]),
+            0.0,
+            1e15,
+            changed=self.set_clim,
+            step=lambda cur, d=1: _clim_step(cur, d, self.log1p.isChecked()),
+            allow_blank=True,
+            seed=lambda: (self._clim_bounds()[0], None),
+        )
+        self.cmin.setMinimumWidth(72)
+        self.cmin.lineEdit().setPlaceholderText("Auto")
+        self.cmax = Number(
+            "Color max",
+            _format_clim(clim[1]),
+            0.0,
+            1e15,
+            changed=self.set_clim,
+            step=lambda cur, d=1: _clim_step(cur, d, self.log1p.isChecked()),
+            allow_blank=True,
+            seed=lambda: (self._clim_bounds()[1], None),
+        )
+        self.cmax.setMinimumWidth(72)
+        self.cmax.lineEdit().setPlaceholderText("Auto")
+        self.clim_auto = button("Auto", self.reset_clim)
+        self.clim_auto.setToolTip("Reset color map min and max to automatic range")
+        clim_row.addWidget(self.cmin, 1)
+        clim_row.addWidget(QLabel("–"))
+        clim_row.addWidget(self.cmax, 1)
+        clim_row.addWidget(self.clim_auto)
+        c.addLayout(clim_row)
+        slider_grid = QGridLayout()
+        self.cmin_slider = QSlider(Qt.Orientation.Horizontal)
+        self.cmin_slider.setRange(0, CLIM_SLIDER_STEPS)
+        self.cmin_slider.setValue(0)
+        self.cmin_slider.setToolTip("Drag to adjust minimum color scale (contrast floor)")
+        self.cmin_slider.valueChanged.connect(lambda pos: self._on_clim_slider(0, pos))
+        self.cmax_slider = QSlider(Qt.Orientation.Horizontal)
+        self.cmax_slider.setRange(0, CLIM_SLIDER_STEPS)
+        self.cmax_slider.setValue(CLIM_SLIDER_STEPS)
+        self.cmax_slider.setToolTip("Drag to adjust maximum color scale (contrast ceiling)")
+        self.cmax_slider.valueChanged.connect(lambda pos: self._on_clim_slider(1, pos))
+        slider_grid.addWidget(QLabel("Min"), 0, 0)
+        slider_grid.addWidget(self.cmin_slider, 0, 1)
+        slider_grid.addWidget(QLabel("Max"), 1, 0)
+        slider_grid.addWidget(self.cmax_slider, 1, 1)
+        c.addLayout(slider_grid)
         zoom_row = QHBoxLayout()
         self.show_zoom = check(
             "Port zoom", bool(self.panel.style.get("show_zoom", True)), self.set_show_zoom
@@ -297,19 +372,157 @@ class CameraTab(Tab):
             elif hasattr(widget, "setText"):
                 widget.setText(str(value))
 
+    def _sync_settings_dialog_clim(self, clim):
+        dlg = getattr(self.panel, "_settings_dialog", None)
+        if dlg is None:
+            return
+        dlg.candidate["clim"] = list(clim)
+        fields = getattr(dlg, "clim_fields", None)
+        if fields and len(fields) == 2:
+            for w, val in zip(fields, clim):
+                with QSignalBlocker(w):
+                    w.setText(_format_clim(val))
+
+    def _clim_bounds(self):
+        return camera_data_range(self.images, self.panel.style, self.log.isChecked())
+
+    def _slider_to_value(self, pos):
+        lo, hi = self._clim_bounds()
+        t = max(0.0, min(1.0, pos / float(CLIM_SLIDER_STEPS)))
+        if pos <= 0:
+            return lo
+        if pos >= CLIM_SLIDER_STEPS:
+            return hi
+        if self.panel.style.get("log1p_scale", False):
+            val = lo + (hi - lo) * t
+            rounded = round(val, 2 if hi >= 2.0 else 3)
+            return rounded if rounded > lo else val
+        if self.log.isChecked():
+            val = lo * ((hi / lo) ** t)
+            return float(f"{val:.3g}")
+        if hi > 100.0:
+            val = ((hi + 1.0) ** t) - 1.0
+            if val >= 100.0:
+                return float(round(float(f"{val:.3g}")))
+            if val >= 10.0:
+                return float(round(val))
+            if val >= 1.0:
+                return round(val, 1)
+            return max(0.01, round(val, 2))
+        val = lo + (hi - lo) * t
+        rounded = round(val, 1 if hi >= 10.0 else 2)
+        return rounded if rounded > lo else val
+
+    def _value_to_slider(self, value):
+        lo, hi = self._clim_bounds()
+        if value <= lo:
+            return 0
+        if value >= hi:
+            return CLIM_SLIDER_STEPS
+        if self.panel.style.get("log1p_scale", False):
+            t = (value - lo) / max(1e-12, hi - lo)
+        elif self.log.isChecked():
+            t = math.log(max(value, lo) / lo) / max(1e-12, math.log(hi / lo))
+        elif hi > 100.0:
+            t = math.log1p(max(0.0, value)) / max(1e-12, math.log1p(hi))
+        else:
+            t = (value - lo) / max(1e-12, hi - lo)
+        return max(0, min(CLIM_SLIDER_STEPS, int(round(t * CLIM_SLIDER_STEPS))))
+
+    def _sync_clim_sliders(self, clim):
+        cmin, cmax = clim
+        min_pos = 0 if cmin is None else self._value_to_slider(cmin)
+        max_pos = CLIM_SLIDER_STEPS if cmax is None else self._value_to_slider(cmax)
+        with QSignalBlocker(self.cmin_slider), QSignalBlocker(self.cmax_slider):
+            self.cmin_slider.setValue(min_pos)
+            self.cmax_slider.setValue(max_pos)
+
+    def _apply_clim_live(self):
+        if hasattr(self, "axes") and update_camera_clim(
+            self.axes, self.panel.style, self.log.isChecked()
+        ):
+            self.panel.canvas.draw_idle()
+        else:
+            self.render()
+
+    def _on_clim_slider(self, which, pos):
+        lo, _ = self._clim_bounds()
+        clim = list(self.panel.style.get("clim", [None, None]))
+        if which == 0:
+            max_pos = self.cmax_slider.value()
+            if pos >= max_pos:
+                pos = max(0, max_pos - 1)
+                with QSignalBlocker(self.cmin_slider):
+                    self.cmin_slider.setValue(pos)
+            val = self._slider_to_value(pos)
+            if clim[1] is not None and val >= clim[1]:
+                return
+            clim[0] = val
+            with QSignalBlocker(self.cmin):
+                self.cmin.setText(_format_clim(val))
+        else:
+            min_pos = self.cmin_slider.value()
+            if pos <= min_pos:
+                pos = min(CLIM_SLIDER_STEPS, min_pos + 1)
+                with QSignalBlocker(self.cmax_slider):
+                    self.cmax_slider.setValue(pos)
+            val = self._slider_to_value(pos)
+            floor = lo if clim[0] is None else clim[0]
+            if val <= floor:
+                return
+            clim[1] = val
+            with QSignalBlocker(self.cmax):
+                self.cmax.setText(_format_clim(val))
+        self.panel.style["clim"] = clim
+        self._sync_settings_dialog_clim(clim)
+        self._apply_clim_live()
+
+    def set_clim(self):
+        try:
+            cmin = self.cmin.value()
+            cmax = self.cmax.value()
+        except ValueError:
+            return
+        if cmin is not None and cmax is not None and cmin >= cmax:
+            return
+        clim = [
+            None if cmin is None else float(cmin),
+            None if cmax is None else float(cmax),
+        ]
+        self.panel.style["clim"] = clim
+        self._sync_clim_sliders(clim)
+        self._sync_settings_dialog_clim(clim)
+        self._apply_clim_live()
+
+    def reset_clim(self):
+        clim = [None, None]
+        self.panel.style["clim"] = clim
+        with QSignalBlocker(self.cmin), QSignalBlocker(self.cmax):
+            self.cmin.setText("")
+            self.cmax.setText("")
+        self._sync_clim_sliders(clim)
+        self._sync_settings_dialog_clim(clim)
+        self._apply_clim_live()
+
     def set_log(self, checked):
         if checked and self.panel.style.get("log1p_scale", False):
             self.panel.style["log1p_scale"] = False
+            self.panel.style["clim"] = [None, None]
             with QSignalBlocker(self.log1p):
                 self.log1p.setChecked(False)
             self._sync_settings_dialog("log1p_scale", False)
+            self._sync_settings_dialog_clim([None, None])
         self.render()
 
     def set_log1p(self, checked):
+        prev = bool(self.panel.style.get("log1p_scale", False))
         self.panel.style["log1p_scale"] = bool(checked)
         if checked and self.log.isChecked():
             with QSignalBlocker(self.log):
                 self.log.setChecked(False)
+        if bool(checked) != prev:
+            self.panel.style["clim"] = [None, None]
+            self._sync_settings_dialog_clim([None, None])
         self._sync_settings_dialog("log1p_scale", bool(checked))
         self.render()
 
@@ -392,6 +605,11 @@ class CameraTab(Tab):
             if self.cmap.findText(cmap) < 0:
                 self.cmap.insertItem(0, cmap)
             self.cmap.setCurrentText(cmap)
+        clim = self.panel.style.get("clim", [None, None])
+        with QSignalBlocker(self.cmin), QSignalBlocker(self.cmax):
+            self.cmin.setText(_format_clim(clim[0]))
+            self.cmax.setText(_format_clim(clim[1]))
+        self._sync_clim_sliders(clim)
         self.axes = draw_camera(
             self.panel.figure,
             self.images,

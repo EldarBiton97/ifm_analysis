@@ -53,6 +53,19 @@ def preset_from_dict(kind: str, data: dict) -> tuple[dict, tuple, bool]:
 
         if style["cmap"] not in colormaps:
             raise ValueError(f"Unknown colormap {style['cmap']!r}.")
+    if "clim" in style:
+        cmin, cmax = style["clim"]
+        for v in (cmin, cmax):
+            if v is not None and (
+                isinstance(v, bool) or not isinstance(v, (int, float)) or not isfinite(v)
+            ):
+                raise ValueError("Color scale limits must be finite numbers or blank.")
+        if cmin is not None and cmax is not None and cmin >= cmax:
+            raise ValueError("Color scale minimum must be less than maximum.")
+        style["clim"] = [
+            None if cmin is None else float(cmin),
+            None if cmax is None else float(cmax),
+        ]
     if "roi_color" in style:
         from matplotlib.colors import is_color_like
 

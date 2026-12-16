@@ -144,6 +144,7 @@ def default_figure_style(kind):
             "zoom_box_size": 54,
             "zoom_position": "Bottom center",
             "cmap": "hot",
+            "clim": [None, None],
         },
         "quantum": {
             "title": "Estimated Single-Photon Regime\nCorrected for Crystal and Detector Losses",
